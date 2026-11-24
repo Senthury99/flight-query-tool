@@ -1,0 +1,106 @@
+]633;E;echo "===== QUERY.PY =====";d93a24e0-641a-4a82-b16c-49d971a4c074]633;C===== QUERY.PY =====
+"""Running queries against the flight database."""
+
+
+def run_query(db: list[dict], query: dict) -> dict:
+    """Return one response entry for one query object.
+
+    Valid query:   {"query": query, "matches": [...]}
+    Invalid query: {"query": query, "error": "INVALID_QUERY", "matches": []}
+    """
+    raise NotImplementedError
+
+
+def run_queries(db: list[dict], queries: dict | list) -> list[dict]:
+    """Accept one query object or a list of them; always return a list."""
+    raise NotImplementedError
+===== QUERY TESTS =====
+    def test_exact_match_and_filters(self):
+        queries = [
+            {"origin": "LHR", "destination": "JFK"},
+            {"price": 200.00},
+            {"departure_datetime": "2025-11-15 00:00", "arrival_datetime": "2025-11-16 00:00"},
+            {"destination": "RIX"},
+            {"arrival_datetime": "2025-11-14 13:05"},
+            {"departure_datetime": "2025-11-20 21:10"},
+            {"flight_id": "ba2490"},
+            {},
+        ]
+        expected = [
+            ["BA2490"],
+            ["LH172", "FR1234", "BT102", "DY4501"],
+            ["FR1234"],
+            ["LH172"],
+            ["BA2490", "LH172", "BT102"],
+            ["DY4501", "AF112"],
+            [],
+            ["BA2490", "LH172", "FR1234", "BT102", "AA9999", "DY4501", "AF112"],
+        ]
+        result = self.run_queries_cli(queries)
+        self.assertEqual(len(result), len(queries))
+        for q, entry, exp in zip(queries, result, expected):
+            with self.subTest(query=q):
+                self.assertEqual(entry["query"], q)
+                self.assertEqual(ids(entry["matches"]), exp)
+                self.assertNotIn("error", entry)
+
+    def test_single_query_object(self):
+        result = self.run_queries_cli({"origin": "RIX"})
+        self.assertIsInstance(result, list)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(ids(result[0]["matches"]), ["FR1234", "BT102"])
+
+    def test_parse_and_query_in_one_run(self):
+        result = self.run_queries_cli([{"origin": "LHR"}], source=("-i", DB_CSV, "-a", AIRPORTS, "-o", self.tmp / "db.json"))
+        self.assertEqual(result[0]["matches"], [read_json(EXPECTED / "db.json")[0]])
+
+    def test_run_query_function(self):
+        run_query = load_module("query").run_query
+        db = read_json(EXPECTED / "db.json")
+        entry = run_query(db, {"origin": "OSL"})
+        self.assertEqual(entry, {"query": {"origin": "OSL"}, "matches": [db[5]]})
+
+
+# ---------------------------------------------------------------- G. Extended queries
+
+class G_ExtendedQueries(unittest.TestCase):
+    def setUp(self):
+        self.db = read_json(EXPECTED / "db.json")
+        self.run_queries = load_module("query").run_queries
+
+    def test_extended_queries(self):
+        cases = [
+            ({"min_price": 100, "price": 500}, ["BA2490", "LH172", "BT102"]),
+            ({"sort_by": "departure_datetime"}, ["LH172", "BT102", "BA2490", "FR1234", "AA9999", "AF112", "DY4501"]),
+            ({"origin": "RIX", "sort_by": "price"}, ["FR1234", "BT102"]),
+            ({"sort_by": "origin"}, ["AF112", "LH172", "AA9999", "BA2490", "DY4501", "FR1234", "BT102"]),
+            ({"sort_by": "origin", "order": "desc"}, ["FR1234", "BT102", "DY4501", "BA2490", "AA9999", "LH172", "AF112"]),
+            ({"sort_by": "price", "limit": 3}, ["DY4501", "FR1234", "BT102"]),
+            ({"limit": 0}, []),
+        ]
+        result = self.run_queries(self.db, [q for q, _ in cases])
+        for (q, exp), entry in zip(cases, result):
+            with self.subTest(query=q):
+                self.assertNotIn("error", entry)
+                self.assertEqual(ids(entry["matches"]), exp)
+
+    def test_invalid_queries(self):
+        invalid = [
+            {"destination": "XYZ", "colour": "red"},
+            {"order": "desc"},
+            {"sort_by": "colour"},
+            {"sort_by": "price", "order": "up"},
+            {"price": True},
+            {"price": "200"},
+            {"limit": -1},
+            {"limit": 1.5},
+            {"departure_datetime": "2025-11-15"},
+            {"origin": 123},
+        ]
+        for q, entry in zip(invalid, self.run_queries(self.db, invalid)):
+            with self.subTest(query=q):
+                self.assertEqual(entry, {"query": q, "error": "INVALID_QUERY", "matches": []})
+
+
+# ---------------------------------------------------------------- H. Response file
+
